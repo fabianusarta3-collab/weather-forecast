@@ -15,9 +15,13 @@
       --border: #e2e8f0;
       --primary: #2563eb;
       --teal: #0f766e;
+      --purple: #6d28d9;
       --warn-bg: #fffbeb;
       --warn-border: #fde68a;
       --warn-text: #92400e;
+      --staged-bg: #eff6ff;
+      --staged-border: #93c5fd;
+      --staged-text: #1e40af;
     }
     * { box-sizing: border-box; }
     body {
@@ -42,6 +46,13 @@
       background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text);
       padding: 10px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 16px;
     }
+    .staged-banner {
+      display: none;
+      background: var(--staged-bg); border: 1px solid var(--staged-border); color: var(--staged-text);
+      padding: 10px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 16px;
+      align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .staged-banner.show { display: flex; }
     .grid-kpis {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
       gap: 12px; margin-bottom: 16px;
@@ -66,10 +77,15 @@
       background: var(--primary); color: #fff; border: none;
       padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer;
     }
-    button.ghost, select.ghost {
-      background: #fff; color: var(--text); border: 1px solid var(--border);
-      padding: 7px 11px; border-radius: 8px; font-size: 13px; cursor: pointer;
+    button.ai-btn {
+      background: var(--purple); color: #fff; border: none;
+      padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer;
     }
+    button.ghost, select.ghost, input.ghost {
+      background: #fff; color: var(--text); border: 1px solid var(--border);
+      padding: 7px 11px; border-radius: 8px; font-size: 13px;
+    }
+    button.ghost, select.ghost { cursor: pointer; }
     button.ghost.active { border-color: var(--teal); color: var(--teal); font-weight: 600; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
@@ -78,6 +94,11 @@
     .upload-bar {
       margin-top: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
     }
+    .ai-box {
+      white-space: pre-wrap; background: #f8fafc; border: 1px solid var(--border);
+      border-radius: 10px; padding: 14px; font-size: 13px; line-height: 1.55; margin-top: 10px;
+    }
+    .row-flex { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   </style>
 </head>
 <body>
@@ -91,7 +112,12 @@
     </header>
 
     <div class="notice">
-      <strong>Catatan:</strong> Saat kamu mengunggah file baru (kolom wajib <code>date</code> dan <code>ch</code>), seluruh grafik observasi, baseline lokal, simulasi 15 hari, dan tabel verifikasi (MAE/RMSE/Bias) otomatis mengikuti file yang aktif. Tanggal kosong tetap dibiarkan terputus (<code>null</code>), bukan <code>0</code>.
+      <strong>Catatan Ilmiah:</strong> Upload file tidak langsung menjalankan prediksi. Dataset akan ditahan sebagai <em>draft</em> sampai kamu menekan <strong>Mulai Prediksi</strong>. Tanggal kosong tetap <code>null</code> (gap). Prediksi 5 model global tetap berlabel <code>[Simulasi]</code>.
+    </div>
+
+    <div class="staged-banner" id="stagedBanner">
+      <span id="stagedText">File siap diproses.</span>
+      <button class="primary" id="startPredictBtn">Mulai Prediksi</button>
     </div>
 
     <div class="grid-kpis">
@@ -108,7 +134,7 @@
           <button class="ghost" data-days="5">5D</button>
           <button class="ghost" data-days="10">10D</button>
           <button class="ghost active" data-days="15">15D</button>
-          <button class="primary" id="runBtn">Run Forecast</button>
+          <button class="primary" id="runBtn">Mulai Prediksi</button>
         </div>
       </div>
       <div style="margin-top: 14px; height: 360px;">
@@ -140,6 +166,21 @@
         <tbody id="metricsBody"></tbody>
       </table>
     </div>
+
+    <div class="card">
+      <div class="controls">
+        <h3 style="margin:0; font-size:16px;">Analisis Dataset Aktif dengan Gemini AI</h3>
+        <div class="row-flex">
+          <input class="ghost" id="proxyUrlInput" type="url" placeholder="URL Proxy Gemini (opsional, mis. https://...workers.dev)" style="min-width:260px;" />
+          <button class="ai-btn" id="analyzeBtn">Analisis dengan Gemini</button>
+          <button class="ghost" id="copyPromptBtn">Salin Ringkasan Prompt</button>
+        </div>
+      </div>
+      <div class="muted" style="margin-top:6px;">
+        API key Gemini tidak disimpan di GitHub Pages. Jika URL Proxy dikosongkan, gunakan <strong>Salin Ringkasan Prompt</strong> untuk menempelkannya ke Gemini / NotebookLM.
+      </div>
+      <div class="ai-box" id="aiOutput">Belum ada analisis. Klik "Mulai Prediksi" setelah upload data, lalu klik "Analisis dengan Gemini".</div>
+    </div>
   </div>
 
   <script>
@@ -164,6 +205,7 @@
     };
 
     let activeKey = 'default';
+    let stagedDataset = null;
     let selectedIds = new Set(['aifs', 'weathernext']);
     let activeDays = 15;
     let seedShift = 0;
@@ -241,6 +283,72 @@
       };
     }
 
+    function getDatasetStats(rows) {
+      const valid = rows.map(r => r.v).filter(v => v !== null);
+      const missingRows = rows.filter(r => r.v === null).map(r => r.d);
+      const mean = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
+      const max = valid.length ? Math.max(...valid) : 0;
+      const maxRow = rows.reduce((best, r) => (r.v !== null && (best === null || r.v > best.v) ? r : best), null);
+
+      const pLag1 = [];
+      for (let i = 1; i < rows.length; i++) {
+        if (rows[i].v !== null && rows[i - 1].v !== null) pLag1.push([rows[i].v, rows[i - 1].v]);
+      }
+      const pMa3 = [];
+      for (let i = 3; i < rows.length; i++) {
+        if (rows[i].v === null) continue;
+        const win = rows.slice(i - 3, i).map(x => x.v).filter(v => v !== null);
+        if (win.length) pMa3.push([rows[i].v, win.reduce((a, b) => a + b, 0) / win.length]);
+      }
+      const pMean = valid.map(v => [v, mean]);
+
+      return {
+        count: rows.length,
+        validCount: valid.length,
+        missingCount: missingRows.length,
+        missingDates: missingRows.slice(0, 10),
+        rangeStart: rows[0]?.d || '-',
+        rangeEnd: rows[rows.length - 1]?.d || '-',
+        mean,
+        max,
+        maxDate: maxRow?.d || '-',
+        mLag1: calcMetrics(pLag1),
+        mMa3: calcMetrics(pMa3),
+        mMean: calcMetrics(pMean)
+      };
+    }
+
+    function buildSummaryPayload() {
+      const ds = datasetsStore[activeKey];
+      const st = getDatasetStats(ds.rows);
+      const tail = ds.rows.slice(-15).map(r => `${r.d}:${r.v === null ? 'null' : r.v}`).join(', ');
+      return {
+        datasetName: ds.name,
+        horizonDays: activeDays,
+        range: `${st.rangeStart} s.d. ${st.rangeEnd}`,
+        totalRows: st.count,
+        missingCount: st.missingCount,
+        missingDates: st.missingDates,
+        meanMm: Number(st.mean.toFixed(2)),
+        maxMm: Number(st.max.toFixed(2)),
+        maxDate: st.maxDate,
+        metrics: { persistenceLag1: st.mLag1, movingAvg3: st.mMa3, datasetMean: st.mMean },
+        tail15: tail
+      };
+    }
+
+    function buildPromptText() {
+      const p = buildSummaryPayload();
+      return [
+        'Analisis data curah hujan berikut secara singkat, objektif, dan ilmiah dalam Bahasa Indonesia:',
+        `- Dataset: ${p.datasetName} (${p.range}, ${p.totalRows} baris, missing: ${p.missingCount} [${p.missingDates.join(', ') || '-'}])`,
+        `- Statistik: rata-rata ${p.meanMm} mm/hari, puncak ${p.maxMm} mm pada ${p.maxDate}`,
+        `- Baseline Lag-1: N=${p.metrics.persistenceLag1.n}, MAE=${p.metrics.persistenceLag1.mae}, RMSE=${p.metrics.persistenceLag1.rmse}, Bias=${p.metrics.persistenceLag1.bias}`,
+        `- 15 hari terakhir: ${p.tail15}`,
+        'Pisahkan: (1) temuan observasi & gap, (2) evaluasi baseline, (3) catatan bahwa prediksi 5 model global masih [Simulasi].'
+      ].join('\n');
+    }
+
     function buildForecast(slice, model, shift) {
       const valid = slice.map(r => r.v).filter(v => v !== null);
       const mean = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 5.0;
@@ -281,38 +389,18 @@
     }
 
     function renderKPIsAndMetrics(rows) {
-      const valid = rows.map(r => r.v).filter(v => v !== null);
-      const missing = rows.length - valid.length;
-      const mean = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
-      const max = valid.length ? Math.max(...valid) : 0;
-
-      const pLag1 = [];
-      for (let i = 1; i < rows.length; i++) {
-        if (rows[i].v !== null && rows[i - 1].v !== null) pLag1.push([rows[i].v, rows[i - 1].v]);
-      }
-      const pMa3 = [];
-      for (let i = 3; i < rows.length; i++) {
-        if (rows[i].v === null) continue;
-        const win = rows.slice(i - 3, i).map(x => x.v).filter(v => v !== null);
-        if (win.length) pMa3.push([rows[i].v, win.reduce((a, b) => a + b, 0) / win.length]);
-      }
-      const pMean = valid.map(v => [v, mean]);
-
-      const mLag1 = calcMetrics(pLag1);
-      const mMa3 = calcMetrics(pMa3);
-      const mMean = calcMetrics(pMean);
-
+      const st = getDatasetStats(rows);
       document.getElementById('sourceBadge').textContent = `Dataset Aktif: ${datasetsStore[activeKey].name}`;
-      document.getElementById('kpiTotal').textContent = `${rows.length} hari`;
-      document.getElementById('kpiMissing').textContent = `${missing} missing (null)`;
-      document.getElementById('kpiMean').textContent = `${mean.toFixed(2)} mm`;
-      document.getElementById('kpiMax').textContent = `Maks: ${max.toFixed(2)} mm`;
-      document.getElementById('kpiMae').textContent = mLag1.mae === '-' ? '-' : `${mLag1.mae} mm`;
+      document.getElementById('kpiTotal').textContent = `${st.count} hari`;
+      document.getElementById('kpiMissing').textContent = `${st.missingCount} missing (null)`;
+      document.getElementById('kpiMean').textContent = `${st.mean.toFixed(2)} mm`;
+      document.getElementById('kpiMax').textContent = `Maks: ${st.max.toFixed(2)} mm`;
+      document.getElementById('kpiMae').textContent = st.mLag1.mae === '-' ? '-' : `${st.mLag1.mae} mm`;
 
       document.getElementById('metricsBody').innerHTML = `
-        <tr><td>Rata-rata Dataset (Baseline)</td><td>${mMean.n}</td><td>${mMean.mae}</td><td>${mMean.rmse}</td><td>${mMean.bias}</td><td>Pembanding konstan dari seluruh baris valid</td></tr>
-        <tr><td>Moving Avg 3-Hari (Lagged)</td><td>${mMa3.n}</td><td>${mMa3.mae}</td><td>${mMa3.rmse}</td><td>${mMa3.bias}</td><td>Menghaluskan fluktuasi harian</td></tr>
-        <tr><td>Persistence (Lag-1 Hari)</td><td>${mLag1.n}</td><td>${mLag1.mae}</td><td>${mLag1.rmse}</td><td>${mLag1.bias}</td><td>Prediksi besok = observasi hari ini</td></tr>
+        <tr><td>Rata-rata Dataset (Baseline)</td><td>${st.mMean.n}</td><td>${st.mMean.mae}</td><td>${st.mMean.rmse}</td><td>${st.mMean.bias}</td><td>Pembanding konstan dari seluruh baris valid</td></tr>
+        <tr><td>Moving Avg 3-Hari (Lagged)</td><td>${st.mMa3.n}</td><td>${st.mMa3.mae}</td><td>${st.mMa3.rmse}</td><td>${st.mMa3.bias}</td><td>Menghaluskan fluktuasi harian</td></tr>
+        <tr><td>Persistence (Lag-1 Hari)</td><td>${st.mLag1.n}</td><td>${st.mLag1.mae}</td><td>${st.mLag1.rmse}</td><td>${st.mLag1.bias}</td><td>Prediksi besok = observasi hari ini</td></tr>
       `;
     }
 
@@ -369,6 +457,19 @@
       });
     }
 
+    function commitStagedPrediction() {
+      if (stagedDataset) {
+        const key = `${stagedDataset.name}-${Date.now()}`;
+        datasetsStore[key] = { name: stagedDataset.name, rows: stagedDataset.rows };
+        activeKey = key;
+        stagedDataset = null;
+        document.getElementById('stagedBanner').classList.remove('show');
+        updateDatasetSelect();
+      }
+      seedShift += 1;
+      renderChart();
+    }
+
     document.querySelectorAll('[data-days]').forEach(btn => {
       btn.onclick = () => {
         document.querySelectorAll('[data-days]').forEach(b => b.classList.remove('active'));
@@ -378,13 +479,13 @@
       };
     });
 
-    document.getElementById('runBtn').onclick = () => {
-      seedShift += 1;
-      renderChart();
-    };
+    document.getElementById('runBtn').onclick = commitStagedPrediction;
+    document.getElementById('startPredictBtn').onclick = commitStagedPrediction;
 
     document.getElementById('datasetSelect').onchange = (e) => {
       activeKey = e.target.value;
+      stagedDataset = null;
+      document.getElementById('stagedBanner').classList.remove('show');
       seedShift = 0;
       renderChart();
     };
@@ -409,20 +510,32 @@
           `Gagal membaca ${file.name}. Pastikan ada kolom wajib 'date' dan 'ch'.`;
         return;
       }
-      const key = `${file.name}-${Date.now()}`;
-      datasetsStore[key] = { name: file.name, rows: parsed };
-      activeKey = key;
-      seedShift = 0;
       const missingCount = parsed.filter(r => r.v === null).length;
+      stagedDataset = { name: file.name, rows: parsed };
       document.getElementById('fileStatus').textContent =
-        `Berhasil memuat ${file.name} (${parsed.length} baris, ${missingCount} missing).`;
-      updateDatasetSelect();
-      renderChart();
+        `File ${file.name} siap (${parsed.length} baris, ${missingCount} missing). Belum diprediksi.`;
+      document.getElementById('stagedText').textContent =
+        `Dataset "${file.name}" sudah di-upload (${parsed.length} baris). Tekan Mulai Prediksi untuk memperbarui grafik & metrik.`;
+      document.getElementById('stagedBanner').classList.add('show');
     };
 
-    updateDatasetSelect();
-    renderChips();
-    renderChart();
-  </script>
-</body>
-</html>
+    document.getElementById('copyPromptBtn').onclick = async () => {
+      const txt = buildPromptText();
+      await navigator.clipboard.writeText(txt);
+      document.getElementById('aiOutput').textContent =
+        'Ringkasan prompt berhasil disalin ke clipboard. Tempelkan ke Gemini / NotebookLM:\n\n' + txt;
+    };
+
+    document.getElementById('analyzeBtn').onclick = async () => {
+      const proxyUrl = document.getElementById('proxyUrlInput').value.trim();
+      const payload = buildSummaryPayload();
+      const out = document.getElementById('aiOutput');
+      if (!proxyUrl) {
+        out.textContent =
+          'URL Proxy Gemini belum diisi (aman karena API key tidak ditaruh di GitHub Pages).\n' +
+          'Gunakan tombol "Salin Ringkasan Prompt" atau deploy Worker proxy terlebih dahulu.\n\n' +
+          buildPromptText();
+        return;
+      }
+      out.textContent = 'Meminta analisis ke Gemini melalui proxy...';
+      try {
