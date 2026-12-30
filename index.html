@@ -117,7 +117,7 @@
 
     <div class="staged-banner" id="stagedBanner">
       <span id="stagedText">File siap diproses.</span>
-      <button class="primary" id="startPredictBtn">Mulai Prediksi</button>
+      <button type="button" class="primary" id="startPredictBtn">Mulai Prediksi</button>
     </div>
 
     <div class="grid-kpis">
@@ -131,20 +131,18 @@
       <div class="controls">
         <div class="models" id="modelChips"></div>
         <div class="btn-group">
-          <button class="ghost" data-days="5">5D</button>
-          <button class="ghost" data-days="10">10D</button>
-          <button class="ghost active" data-days="15">15D</button>
-          <button class="primary" id="runBtn">Mulai Prediksi</button>
+          <button type="button" class="ghost" data-days="5">5D</button>
+          <button type="button" class="ghost" data-days="10">10D</button>
+          <button type="button" class="ghost active" data-days="15">15D</button>
+          <button type="button" class="primary" id="runBtn">Mulai Prediksi</button>
         </div>
       </div>
       <div style="margin-top: 14px; height: 360px;">
         <canvas id="rainChart"></canvas>
       </div>
       <div class="upload-bar">
-        <label class="ghost" style="cursor:pointer;">
-          Upload CSV / XLSX (date, ch)
-          <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" style="display:none;" />
-        </label>
+        <button type="button" class="ghost" id="uploadTrigger">Upload CSV / XLSX (date, ch)</button>
+        <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" style="display:none;" />
         <select class="ghost" id="datasetSelect" title="Pilih dataset yang sudah di-upload"></select>
         <span class="muted" id="fileStatus">Siap menerima file .csv atau .xlsx dengan kolom date dan ch.</span>
       </div>
@@ -172,8 +170,8 @@
         <h3 style="margin:0; font-size:16px;">Analisis Dataset Aktif dengan Gemini AI</h3>
         <div class="row-flex">
           <input class="ghost" id="proxyUrlInput" type="url" placeholder="URL Proxy Gemini (opsional, mis. https://...workers.dev)" style="min-width:260px;" />
-          <button class="ai-btn" id="analyzeBtn">Analisis dengan Gemini</button>
-          <button class="ghost" id="copyPromptBtn">Salin Ringkasan Prompt</button>
+          <button type="button" class="ai-btn" id="analyzeBtn">Analisis dengan Gemini</button>
+          <button type="button" class="ghost" id="copyPromptBtn">Salin Ringkasan Prompt</button>
         </div>
       </div>
       <div class="muted" style="margin-top:6px;">
@@ -361,6 +359,7 @@
 
     function updateDatasetSelect() {
       const sel = document.getElementById('datasetSelect');
+      if (!sel) return;
       sel.innerHTML = '';
       Object.entries(datasetsStore).forEach(([k, ds]) => {
         const opt = document.createElement('option');
@@ -373,9 +372,11 @@
 
     function renderChips() {
       const box = document.getElementById('modelChips');
+      if (!box) return;
       box.innerHTML = '';
       MODELS.forEach(m => {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.className = 'chip' + (selectedIds.has(m.id) ? ' active' : '');
         btn.textContent = m.name;
         btn.onclick = () => {
@@ -407,6 +408,9 @@
     function renderChart() {
       const rows = datasetsStore[activeKey].rows;
       renderKPIsAndMetrics(rows);
+
+      const canvas = document.getElementById('rainChart');
+      if (!canvas || typeof Chart === 'undefined') return;
 
       const slice = rows.slice(-activeDays);
       const labels = slice.map(r => r.d);
@@ -447,7 +451,7 @@
       });
 
       if (chart) chart.destroy();
-      chart = new Chart(document.getElementById('rainChart'), {
+      chart = new Chart(canvas, {
         data: { labels, datasets },
         options: {
           responsive: true,
@@ -470,72 +474,109 @@
       renderChart();
     }
 
-    document.querySelectorAll('[data-days]').forEach(btn => {
-      btn.onclick = () => {
-        document.querySelectorAll('[data-days]').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        activeDays = Number(btn.dataset.days);
-        renderChart();
-      };
-    });
-
-    document.getElementById('runBtn').onclick = commitStagedPrediction;
-    document.getElementById('startPredictBtn').onclick = commitStagedPrediction;
-
-    document.getElementById('datasetSelect').onchange = (e) => {
-      activeKey = e.target.value;
-      stagedDataset = null;
-      document.getElementById('stagedBanner').classList.remove('show');
-      seedShift = 0;
-      renderChart();
-    };
-
-    document.getElementById('fileInput').onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const ext = file.name.split('.').pop().toLowerCase();
-      let parsed = null;
-      if (ext === 'csv') {
-        const text = await file.text();
-        parsed = parseCsvText(text);
-      } else if (ext === 'xlsx' || ext === 'xls') {
-        const buf = await file.arrayBuffer();
-        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const objs = XLSX.utils.sheet_to_json(ws, { defval: '' });
-        parsed = rowsFromObjects(objs);
-      }
-      if (!parsed) {
-        document.getElementById('fileStatus').textContent =
-          `Gagal membaca ${file.name}. Pastikan ada kolom wajib 'date' dan 'ch'.`;
-        return;
-      }
-      const missingCount = parsed.filter(r => r.v === null).length;
-      stagedDataset = { name: file.name, rows: parsed };
-      document.getElementById('fileStatus').textContent =
-        `File ${file.name} siap (${parsed.length} baris, ${missingCount} missing). Belum diprediksi.`;
-      document.getElementById('stagedText').textContent =
-        `Dataset "${file.name}" sudah di-upload (${parsed.length} baris). Tekan Mulai Prediksi untuk memperbarui grafik & metrik.`;
-      document.getElementById('stagedBanner').classList.add('show');
-    };
-
-    document.getElementById('copyPromptBtn').onclick = async () => {
-      const txt = buildPromptText();
-      await navigator.clipboard.writeText(txt);
-      document.getElementById('aiOutput').textContent =
-        'Ringkasan prompt berhasil disalin ke clipboard. Tempelkan ke Gemini / NotebookLM:\n\n' + txt;
-    };
-
-    document.getElementById('analyzeBtn').onclick = async () => {
-      const proxyUrl = document.getElementById('proxyUrlInput').value.trim();
-      const payload = buildSummaryPayload();
-      const out = document.getElementById('aiOutput');
-      if (!proxyUrl) {
-        out.textContent =
-          'URL Proxy Gemini belum diisi (aman karena API key tidak ditaruh di GitHub Pages).\n' +
-          'Gunakan tombol "Salin Ringkasan Prompt" atau deploy Worker proxy terlebih dahulu.\n\n' +
-          buildPromptText();
-        return;
-      }
-      out.textContent = 'Meminta analisis ke Gemini melalui proxy...';
+    window.addEventListener('DOMContentLoaded', () => {
       try {
+        document.getElementById('uploadTrigger').onclick = () => {
+          document.getElementById('fileInput').click();
+        };
+
+        document.querySelectorAll('[data-days]').forEach(btn => {
+          btn.onclick = () => {
+            document.querySelectorAll('[data-days]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            activeDays = Number(btn.dataset.days);
+            renderChart();
+          };
+        });
+
+        document.getElementById('runBtn').onclick = commitStagedPrediction;
+        document.getElementById('startPredictBtn').onclick = commitStagedPrediction;
+
+        document.getElementById('datasetSelect').onchange = (e) => {
+          activeKey = e.target.value;
+          stagedDataset = null;
+          document.getElementById('stagedBanner').classList.remove('show');
+          seedShift = 0;
+          renderChart();
+        };
+
+        document.getElementById('fileInput').onchange = async (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const ext = file.name.split('.').pop().toLowerCase();
+          let parsed = null;
+          if (ext === 'csv') {
+            const text = await file.text();
+            parsed = parseCsvText(text);
+          } else if (ext === 'xlsx' || ext === 'xls') {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const objs = XLSX.utils.sheet_to_json(ws, { defval: '' });
+            parsed = rowsFromObjects(objs);
+          }
+          if (!parsed) {
+            document.getElementById('fileStatus').textContent =
+              `Gagal membaca ${file.name}. Pastikan ada kolom wajib 'date' dan 'ch'.`;
+            return;
+          }
+          const missingCount = parsed.filter(r => r.v === null).length;
+          stagedDataset = { name: file.name, rows: parsed };
+          document.getElementById('fileStatus').textContent =
+            `File ${file.name} siap (${parsed.length} baris, ${missingCount} missing). Belum diprediksi.`;
+          document.getElementById('stagedText').textContent =
+            `Dataset "${file.name}" sudah di-upload (${parsed.length} baris). Tekan Mulai Prediksi untuk memperbarui grafik & metrik.`;
+          document.getElementById('stagedBanner').classList.add('show');
+        };
+
+        document.getElementById('copyPromptBtn').onclick = async () => {
+          const txt = buildPromptText();
+          await navigator.clipboard.writeText(txt);
+          document.getElementById('aiOutput').textContent =
+            'Ringkasan prompt berhasil disalin ke clipboard. Tempelkan ke Gemini / NotebookLM:\n\n' + txt;
+        };
+
+        document.getElementById('analyzeBtn').onclick = async () => {
+          const proxyUrl = document.getElementById('proxyUrlInput').value.trim();
+          const payload = buildSummaryPayload();
+          const out = document.getElementById('aiOutput');
+          if (!proxyUrl) {
+            out.textContent =
+              'URL Proxy Gemini belum diisi (aman karena API key tidak ditaruh di GitHub Pages).\n' +
+              'Gunakan tombol "Salin Ringkasan Prompt" atau deploy Worker proxy terlebih dahulu.\n\n' +
+              buildPromptText();
+            return;
+          }
+          out.textContent = 'Meminta analisis ke Gemini melalui proxy...';
+          try {
+            const res = await fetch(proxyUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Gagal memanggil proxy Gemini');
+            out.textContent = data.analysis || JSON.stringify(data, null, 2);
+          } catch (err) {
+            out.textContent = `Error analisis Gemini: ${err.message}`;
+          }
+        };
+
+        const savedProxy = localStorage.getItem('wf_gemini_proxy') || '';
+        document.getElementById('proxyUrlInput').value = savedProxy;
+        document.getElementById('proxyUrlInput').onchange = (e) => {
+          localStorage.setItem('wf_gemini_proxy', e.target.value.trim());
+        };
+
+        updateDatasetSelect();
+        renderChips();
+        renderChart();
+      } catch (err) {
+        console.error('Init error:', err);
+        const el = document.getElementById('fileStatus');
+        if (el) el.textContent = 'Error inisialisasi: ' + err.message;
+      }
+    });
+  </script>
+</body>
+</html>
