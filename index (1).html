@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Weather Forecast</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --teal: #0f766e;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+      align-items: flex-end; margin-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 24px; }
+    .meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; background: #dbeafe; color: #1d4ed8;
+    }
+    .notice {
+      background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text);
+      padding: 10px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 16px;
+    }
+    .grid-kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; margin-bottom: 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    }
+    .models { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+    }
+    .chip.active { border-color: var(--primary); background: #eff6ff; color: #1d4ed8; font-weight: 600; }
+    .btn-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    button.primary {
+      background: var(--primary); color: #fff; border: none;
+      padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer;
+    }
+    button.ghost, select.ghost {
+      background: #fff; color: var(--text); border: 1px solid var(--border);
+      padding: 7px 11px; border-radius: 8px; font-size: 13px; cursor: pointer;
+    }
+    button.ghost.active { border-color: var(--teal); color: var(--teal); font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; background: #f8fafc; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .upload-bar {
+      margin-top: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Weather Forecast</h1>
+        <div class="meta">Variabel: Curah Hujan (<code>ch</code> / mm) · Horizon: Maks. 15 Hari · Format Input: <code>.csv</code> / <code>.xlsx</code> (<code>date</code>, <code>ch</code>)</div>
+      </div>
+      <span class="badge" id="sourceBadge">Dataset Aktif: Bawaan (OKI GSMaP)</span>
+    </header>
+
+    <div class="notice">
+      <strong>Catatan:</strong> Saat kamu mengunggah file baru (kolom wajib <code>date</code> dan <code>ch</code>), seluruh grafik observasi, baseline lokal, simulasi 15 hari, dan tabel verifikasi (MAE/RMSE/Bias) otomatis mengikuti file yang aktif. Tanggal kosong tetap dibiarkan terputus (<code>null</code>), bukan <code>0</code>.
+    </div>
+
+    <div class="grid-kpis">
+      <div class="card"><div class="kpi-label">Jumlah Data</div><div class="kpi-val" id="kpiTotal">-</div><div class="muted" id="kpiMissing">-</div></div>
+      <div class="card"><div class="kpi-label">Rata-rata Harian</div><div class="kpi-val" id="kpiMean">-</div><div class="muted" id="kpiMax">-</div></div>
+      <div class="card"><div class="kpi-label">MAE Baseline (Lag-1)</div><div class="kpi-val" id="kpiMae">-</div><div class="muted">Dihitung dari dataset aktif</div></div>
+      <div class="card"><div class="kpi-label">Mode Horizon</div><div class="kpi-val">15 Hari</div><div class="muted">Tanpa mode 1Y</div></div>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="models" id="modelChips"></div>
+        <div class="btn-group">
+          <button class="ghost" data-days="5">5D</button>
+          <button class="ghost" data-days="10">10D</button>
+          <button class="ghost active" data-days="15">15D</button>
+          <button class="primary" id="runBtn">Run Forecast</button>
+        </div>
+      </div>
+      <div style="margin-top: 14px; height: 360px;">
+        <canvas id="rainChart"></canvas>
+      </div>
+      <div class="upload-bar">
+        <label class="ghost" style="cursor:pointer;">
+          Upload CSV / XLSX (date, ch)
+          <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" style="display:none;" />
+        </label>
+        <select class="ghost" id="datasetSelect" title="Pilih dataset yang sudah di-upload"></select>
+        <span class="muted" id="fileStatus">Siap menerima file .csv atau .xlsx dengan kolom date dan ch.</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 10px; font-size:16px;">Tabel Verifikasi Baseline Lokal (Otomatis dari Dataset Aktif)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Metode Baseline</th>
+            <th>N (Hari Valid)</th>
+            <th>MAE (mm)</th>
+            <th>RMSE (mm)</th>
+            <th>Bias (mm)</th>
+            <th>Catatan</th>
+          </tr>
+        </thead>
+        <tbody id="metricsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const MODELS = [
+      { id: 'aifs', name: 'AIFS ENS v2 [Simulasi]', color: '#ef4444', offset: 1.1 },
+      { id: 'aurora', name: 'Aurora 1.5 [Simulasi]', color: '#8b5cf6', offset: -0.6 },
+      { id: 'weathernext', name: 'WeatherNext 2 [Simulasi]', color: '#f59e0b', offset: 0.4 },
+      { id: 'fcn3', name: 'FourCastNet 3 [Simulasi]', color: '#ec4899', offset: -1.1 },
+      { id: 'hgefs', name: 'HGEFS [Simulasi]', color: '#06b6d4', offset: 0.8 }
+    ];
+
+    const DEFAULT_ROWS = [
+      { d: '2025-12-15', v: 4.48 }, { d: '2025-12-16', v: null }, { d: '2025-12-17', v: 9.46 },
+      { d: '2025-12-18', v: 20.63 }, { d: '2025-12-19', v: 3.56 }, { d: '2025-12-20', v: 15.40 },
+      { d: '2025-12-21', v: 1.86 }, { d: '2025-12-22', v: 2.88 }, { d: '2025-12-23', v: 0.77 },
+      { d: '2025-12-24', v: 0.36 }, { d: '2025-12-25', v: 38.92 }, { d: '2025-12-26', v: 1.09 },
+      { d: '2025-12-27', v: 23.83 }, { d: '2025-12-28', v: 2.88 }, { d: '2025-12-29', v: 17.62 }
+    ];
+
+    const datasetsStore = {
+      'default': { name: 'Bawaan (OKI GSMaP 15h)', rows: DEFAULT_ROWS }
+    };
+
+    let activeKey = 'default';
+    let selectedIds = new Set(['aifs', 'weathernext']);
+    let activeDays = 15;
+    let seedShift = 0;
+    let chart;
+
+    function normalizeDate(raw) {
+      if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+        return raw.toISOString().slice(0, 10);
+      }
+      if (typeof raw === 'number' && window.XLSX) {
+        const dt = XLSX.SSF.parse_date_code(raw);
+        if (dt) return `${dt.y}-${String(dt.m).padStart(2, '0')}-${String(dt.d).padStart(2, '0')}`;
+      }
+      const s = String(raw ?? '').trim();
+      if (!s) return '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+      const d = new Date(s);
+      return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+    }
+
+    function parseCh(raw) {
+      if (raw === null || raw === undefined) return null;
+      if (typeof raw === 'number') return Number.isNaN(raw) || raw < 0 ? null : raw;
+      const s = String(raw).trim().replace(',', '.');
+      if (!s || ['na', 'nan', 'null', '-'].includes(s.toLowerCase())) return null;
+      const n = Number(s);
+      return Number.isNaN(n) || n < 0 ? null : n;
+    }
+
+    function rowsFromObjects(objs) {
+      if (!objs.length) return null;
+      const keys = Object.keys(objs[0]);
+      const findKey = (cands) => keys.find(k => cands.includes(k.trim().toLowerCase()));
+      const dateKey = findKey(['date', 'time', 'tanggal']);
+      const chKey = findKey(['ch', 'hujan_wilayah_mean_mm', 'precip_mm', 'curah_hujan']);
+      if (!dateKey || !chKey) return null;
+      const rows = [];
+      for (const obj of objs) {
+        const d = normalizeDate(obj[dateKey]);
+        if (!d) continue;
+        rows.push({ d, v: parseCh(obj[chKey]) });
+      }
+      rows.sort((a, b) => a.d.localeCompare(b.d));
+      return rows.length ? rows : null;
+    }
+
+    function parseCsvText(text) {
+      const lines = text.trim().split(/\r?\n/).filter(Boolean);
+      if (lines.length < 2) return null;
+      const delim = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+      const headers = lines[0].split(delim).map(h => h.trim());
+      const objs = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(delim);
+        const obj = {};
+        headers.forEach((h, idx) => { obj[h] = cols[idx] ?? ''; });
+        objs.push(obj);
+      }
+      return rowsFromObjects(objs);
+    }
+
+    function calcMetrics(pairs) {
+      if (!pairs.length) return { n: 0, mae: '-', rmse: '-', bias: '-' };
+      let sa = 0, ss = 0, se = 0;
+      for (const [obs, pred] of pairs) {
+        const e = pred - obs;
+        sa += Math.abs(e); ss += e * e; se += e;
+      }
+      const n = pairs.length;
+      return {
+        n,
+        mae: (sa / n).toFixed(2),
+        rmse: Math.sqrt(ss / n).toFixed(2),
+        bias: (se / n).toFixed(2)
+      };
+    }
+
+    function buildForecast(slice, model, shift) {
+      const valid = slice.map(r => r.v).filter(v => v !== null);
+      const mean = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 5.0;
+      return slice.map((row, i) => {
+        const base = row.v === null ? mean : row.v;
+        const wave = Math.sin((i + 1 + shift) * 0.9) * (mean * 0.28 + 1.5) + model.offset;
+        return Math.max(0, Number((base * 0.65 + wave).toFixed(2)));
+      });
+    }
+
+    function updateDatasetSelect() {
+      const sel = document.getElementById('datasetSelect');
+      sel.innerHTML = '';
+      Object.entries(datasetsStore).forEach(([k, ds]) => {
+        const opt = document.createElement('option');
+        opt.value = k;
+        opt.textContent = ds.name;
+        if (k === activeKey) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    function renderChips() {
+      const box = document.getElementById('modelChips');
+      box.innerHTML = '';
+      MODELS.forEach(m => {
+        const btn = document.createElement('button');
+        btn.className = 'chip' + (selectedIds.has(m.id) ? ' active' : '');
+        btn.textContent = m.name;
+        btn.onclick = () => {
+          if (selectedIds.has(m.id)) selectedIds.delete(m.id);
+          else if (selectedIds.size < 5) selectedIds.add(m.id);
+          renderChips();
+          renderChart();
+        };
+        box.appendChild(btn);
+      });
+    }
+
+    function renderKPIsAndMetrics(rows) {
+      const valid = rows.map(r => r.v).filter(v => v !== null);
+      const missing = rows.length - valid.length;
+      const mean = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
+      const max = valid.length ? Math.max(...valid) : 0;
+
+      const pLag1 = [];
+      for (let i = 1; i < rows.length; i++) {
+        if (rows[i].v !== null && rows[i - 1].v !== null) pLag1.push([rows[i].v, rows[i - 1].v]);
+      }
+      const pMa3 = [];
+      for (let i = 3; i < rows.length; i++) {
+        if (rows[i].v === null) continue;
+        const win = rows.slice(i - 3, i).map(x => x.v).filter(v => v !== null);
+        if (win.length) pMa3.push([rows[i].v, win.reduce((a, b) => a + b, 0) / win.length]);
+      }
+      const pMean = valid.map(v => [v, mean]);
+
+      const mLag1 = calcMetrics(pLag1);
+      const mMa3 = calcMetrics(pMa3);
+      const mMean = calcMetrics(pMean);
+
+      document.getElementById('sourceBadge').textContent = `Dataset Aktif: ${datasetsStore[activeKey].name}`;
+      document.getElementById('kpiTotal').textContent = `${rows.length} hari`;
+      document.getElementById('kpiMissing').textContent = `${missing} missing (null)`;
+      document.getElementById('kpiMean').textContent = `${mean.toFixed(2)} mm`;
+      document.getElementById('kpiMax').textContent = `Maks: ${max.toFixed(2)} mm`;
+      document.getElementById('kpiMae').textContent = mLag1.mae === '-' ? '-' : `${mLag1.mae} mm`;
+
+      document.getElementById('metricsBody').innerHTML = `
+        <tr><td>Rata-rata Dataset (Baseline)</td><td>${mMean.n}</td><td>${mMean.mae}</td><td>${mMean.rmse}</td><td>${mMean.bias}</td><td>Pembanding konstan dari seluruh baris valid</td></tr>
+        <tr><td>Moving Avg 3-Hari (Lagged)</td><td>${mMa3.n}</td><td>${mMa3.mae}</td><td>${mMa3.rmse}</td><td>${mMa3.bias}</td><td>Menghaluskan fluktuasi harian</td></tr>
+        <tr><td>Persistence (Lag-1 Hari)</td><td>${mLag1.n}</td><td>${mLag1.mae}</td><td>${mLag1.rmse}</td><td>${mLag1.bias}</td><td>Prediksi besok = observasi hari ini</td></tr>
+      `;
+    }
+
+    function renderChart() {
+      const rows = datasetsStore[activeKey].rows;
+      renderKPIsAndMetrics(rows);
+
+      const slice = rows.slice(-activeDays);
+      const labels = slice.map(r => r.d);
+      const obsData = slice.map(r => r.v);
+      const valid = slice.map(r => r.v).filter(v => v !== null);
+      const meanVal = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
+      const baselineData = slice.map(() => Number(meanVal.toFixed(2)));
+
+      const datasets = [
+        {
+          type: 'bar',
+          label: 'Observasi Curah Hujan (ch / mm)',
+          data: obsData,
+          backgroundColor: 'rgba(37, 99, 235, 0.72)',
+          borderRadius: 3
+        },
+        {
+          type: 'line',
+          label: 'Baseline Rata-rata (mm)',
+          data: baselineData,
+          borderColor: '#0f766e',
+          borderWidth: 2,
+          pointRadius: 0
+        }
+      ];
+
+      MODELS.filter(m => selectedIds.has(m.id)).forEach(m => {
+        datasets.push({
+          type: 'line',
+          label: m.name,
+          data: buildForecast(slice, m, seedShift),
+          borderColor: m.color,
+          borderDash: [6, 4],
+          borderWidth: 2,
+          pointRadius: 2,
+          spanGaps: false
+        });
+      });
+
+      if (chart) chart.destroy();
+      chart = new Chart(document.getElementById('rainChart'), {
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: { y: { beginAtZero: true, title: { display: true, text: 'mm/hari' } } }
+        }
+      });
+    }
+
+    document.querySelectorAll('[data-days]').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('[data-days]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeDays = Number(btn.dataset.days);
+        renderChart();
+      };
+    });
+
+    document.getElementById('runBtn').onclick = () => {
+      seedShift += 1;
+      renderChart();
+    };
+
+    document.getElementById('datasetSelect').onchange = (e) => {
+      activeKey = e.target.value;
+      seedShift = 0;
+      renderChart();
+    };
+
+    document.getElementById('fileInput').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      let parsed = null;
+      if (ext === 'csv') {
+        const text = await file.text();
+        parsed = parseCsvText(text);
+      } else if (ext === 'xlsx' || ext === 'xls') {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const objs = XLSX.utils.sheet_to_json(ws, { defval: '' });
+        parsed = rowsFromObjects(objs);
+      }
+      if (!parsed) {
+        document.getElementById('fileStatus').textContent =
+          `Gagal membaca ${file.name}. Pastikan ada kolom wajib 'date' dan 'ch'.`;
+        return;
+      }
+      const key = `${file.name}-${Date.now()}`;
+      datasetsStore[key] = { name: file.name, rows: parsed };
+      activeKey = key;
+      seedShift = 0;
+      const missingCount = parsed.filter(r => r.v === null).length;
+      document.getElementById('fileStatus').textContent =
+        `Berhasil memuat ${file.name} (${parsed.length} baris, ${missingCount} missing).`;
+      updateDatasetSelect();
+      renderChart();
+    };
+
+    updateDatasetSelect();
+    renderChips();
+    renderChart();
+  </script>
+</body>
+</html>
