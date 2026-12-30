@@ -112,7 +112,8 @@
     </header>
 
     <div class="notice">
-      <strong>Catatan :</strong> Upload file dan klik <strong>Mulai Prediksi</strong>. Tanggal kosong tetap <code>null</code> (gap).
+      <strong>Catatan Ilmiah:</strong> Upload file tidak langsung menjalankan prediksi. Dataset akan ditahan sebagai <em>draft</em> sampai kamu menekan <strong>Mulai Prediksi</strong>. Tanggal kosong tetap <code>null</code> (gap). Prediksi 5 model global tetap berlabel <code>[Simulasi]</code>.
+    </div>
 
     <div class="staged-banner" id="stagedBanner">
       <span id="stagedText">File siap diproses.</span>
@@ -123,6 +124,7 @@
       <div class="card"><div class="kpi-label">Jumlah Data</div><div class="kpi-val" id="kpiTotal">-</div><div class="muted" id="kpiMissing">-</div></div>
       <div class="card"><div class="kpi-label">Rata-rata Harian</div><div class="kpi-val" id="kpiMean">-</div><div class="muted" id="kpiMax">-</div></div>
       <div class="card"><div class="kpi-label">MAE Baseline (Lag-1)</div><div class="kpi-val" id="kpiMae">-</div><div class="muted">Dihitung dari dataset aktif</div></div>
+      <div class="card"><div class="kpi-label">Mode Horizon</div><div class="kpi-val">15 Hari</div><div class="muted">Tanpa mode 1Y</div></div>
     </div>
 
     <div class="card">
@@ -181,11 +183,11 @@
 
   <script>
     const MODELS = [
-      { id: 'aifs', name: 'AIFS ENS v2', color: '#ef4444', offset: 1.1 },
-      { id: 'aurora', name: 'Aurora 1.5', color: '#8b5cf6', offset: -0.6 },
-      { id: 'weathernext', name: 'WeatherNext 2', color: '#f59e0b', offset: 0.4 },
-      { id: 'fcn3', name: 'FourCastNet 3', color: '#ec4899', offset: -1.1 },
-      { id: 'hgefs', name: 'HGEFS' color: '#06b6d4', offset: 0.8 }
+      { id: 'aifs', name: 'AIFS ENS v2 [Simulasi]', color: '#ef4444', offset: 1.1 },
+      { id: 'aurora', name: 'Aurora 1.5 [Simulasi]', color: '#8b5cf6', offset: -0.6 },
+      { id: 'weathernext', name: 'WeatherNext 2 [Simulasi]', color: '#f59e0b', offset: 0.4 },
+      { id: 'fcn3', name: 'FourCastNet 3 [Simulasi]', color: '#ec4899', offset: -1.1 },
+      { id: 'hgefs', name: 'HGEFS [Simulasi]', color: '#06b6d4', offset: 0.8 }
     ];
 
     const DEFAULT_ROWS = [
